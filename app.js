@@ -42,6 +42,34 @@
     m.viewing = m.id; return m;
   }
   function isOwn() { var m = me(), s = subject(); return !!(m && s && m.id === s.id); }
+// Rewrites second-person health text for someone supporting a person with a cycle.
+  var THEM_FIX = [
+    [/\bYour cycle phases\b/g, 'Cycle phases'],
+    [/\bHow your cycle works\b/g, 'How a cycle works'],
+    [/\bYour fertile window\b/g, 'The fertile window'],
+    [/\bhow they affect your cycle\b/gi, 'How they affect a cycle'],
+    [/\byour next period\b/g, 'the next period'],
+    [/\byour own logged cycles and sign-up answers\b/g, 'their own logged cycles and sign-up answers'],
+    [/\b([Yy])our (period|cycle|first period)\b/g, function (m, y, w) { return (y === 'Y' ? 'A ' : 'a ') + w; }],
+    [/\bYour doctor knows your health best\b/g, 'Their doctor knows their health best'],
+    [/\bAsk a doctor about your own health\b/g, 'Encourage them to ask a doctor about their own health'],
+    [/\bTrust yourself\./g, 'Encourage them to trust their instincts.'], [/\bspot yours\b/g, 'spot theirs'], [/\bfits you\b/g, 'fits them'],
+    [/\byou're\b/g, 'they\'re'], [/\bYou're\b/g, 'They\'re'],
+    [/\byou've\b/g, 'they\'ve'], [/\bYou've\b/g, 'They\'ve'],
+    [/\byou are\b/g, 'they are'], [/\bYou are\b/g, 'They are'],
+    [/\byou have\b/g, 'they have'],
+    [/\byourself\b/g, 'themselves'],
+    [/\byour\b/g, 'their'], [/\bYour\b/g, 'Their'],
+    [/\bto you\b/g, 'to them'], [/\bfor you\b/g, 'for them'], [/\bhelps? you\b/g, function (m) { return m.replace('you', 'them'); }], [/\bkeeps? you\b/g, function (m) { return m.replace('you', 'them'); }], [/\blets? you\b/g, function (m) { return m.replace('you', 'them'); }], [/\bleave you\b/g, 'leave them'], [/\bkeep you\b/g, 'keep them'], [/\bmake you\b/g, 'make them'], [/\bgive you\b/g, 'give them'], [/\btell you\b/g, 'tell them'],
+    [/\byou\b/g, 'they'], [/\bYou\b/g, 'They']
+  ];
+  function themText(s) { THEM_FIX.forEach(function (r) { s = s.replace(r[0], r[1]); }); return s; }
+  function forSupporter() { var m = me(); return !!(m && m.type === 'support'); }
+  function T(x) { return forSupporter() ? themText(x) : x; }
+  function kindOf(rel) { return { Spouse: 'partner', Partner: 'partner', Parent: 'parent', Sibling: 'sibling', Friend: 'friend', Roommate: 'roommate' }[rel] || 'other'; }
+  function viewRel() { var m = me(), s = subject(); if (!m || !s || m.id === s.id) return ''; var l = linkBetween(s.id, m.id); return l ? relOf(l) : ''; }
+  // Spouses and partners can see the estimated fertile window; other relationships can't.
+  function canSeeFertile(s) { return isOwn() || kindOf(viewRel()) === 'partner'; }
   function firstName(a) { return (a.name || '').trim().split(/\s+/)[0] || 'They'; }
 
   // ---------- Cycle math ----------
@@ -49,7 +77,7 @@
   function cfg(a) {
     var p = a.profile || {};
     var L = p.unsure || !p.cycleLen ? 28 : clamp(Math.round(+p.cycleLen) || 28, 18, 60);
-    var P = clamp(Math.round(+p.periodLen) || 5, 1, 10);
+    var P = p.periodUnsure ? 5 : clamp(Math.round(+p.periodLen) || 5, 1, 10);
     if (P > L - 8) P = L - 8;
     return { L: L, P: P };
   }
@@ -99,10 +127,45 @@
     early: { feel: 'After ovulation, progesterone rises. It can raise body temperature slightly and increase appetite.', eat: 'Complex carbs and protein keep blood sugar steady, which can head off cravings later in the cycle.', move: 'Moderate exercise like jogging, cycling or strength training usually feels good now.', sleep: 'Progesterone can make some people feel sleepier, so listen to your body.', help: 'Appetite may start to rise. A quick check-in on how they are feeling goes a long way.', snack: 'Filling snacks like whole-grain crackers or yogurt help steady energy.', together: 'Something relaxed, like cooking together or a board game.' },
     late: { feel: 'If there is no pregnancy, progesterone and estrogen fall in the days before a period. This drop is linked to PMS: bloating, tender breasts, cravings and mood changes.', eat: 'Research links calcium to milder PMS, and magnesium may help with bloating and mood. Cutting back on salt, caffeine and alcohol can also help.', move: 'Regular exercise is one of the best-studied ways to ease PMS. Even a short walk counts.', sleep: 'Body temperature runs a little higher before a period, which can make sleep lighter. A cool, dark room helps.', help: 'Falling hormones can bring PMS. Patience helps, and try not to brush off how they feel as "just hormones."', snack: 'Dark chocolate, nuts and yogurt contain magnesium and calcium, which may ease PMS.', together: 'A calm night in, a movie, or a gentle walk.' }
   };
+  // What a close relationship sees, tailored to how they know the person. Stages are grouped: period, rising (follicular + ovulation), luteal.
+  var GROUP = { p1: 'period', p2: 'period', fol: 'rise', ov: 'rise', early: 'luteal', late: 'luteal' };
+  var TIPS = {
+    partner: { label: 'Ideas to do together',
+      period: { help: 'Take on more of the shared chores, keep a heating pad and pain relief handy, and ask what sounds good instead of guessing.', together: 'A cozy night in: takeout, a movie, or a warm bath while you handle dinner' },
+      rise: { help: 'Energy and mood often run high, so it is a good time to plan things you both enjoy.', together: 'Plan a date, like a new restaurant, a hike or a class together' },
+      luteal: { help: 'Be patient if they are more tired or sensitive. Check in before making big plans, and keep comfort snacks around.', together: 'A low-key date night at home, a gentle walk, or cooking together' } },
+    parent: { label: 'Ideas to do together',
+      period: { help: 'Make sure they have period products, pain relief and a heating pad. A ride or an easier evening can help on hard days.', together: 'Watch a show together or bring them a favorite warm drink' },
+      rise: { help: 'A good time for errands, appointments or bigger family plans.', together: 'A family outing, like shopping, a hike or a favorite activity' },
+      luteal: { help: 'Mood changes are common now. A calm "How are you feeling?" works better than pointing out moods.', together: 'A quiet evening, a favorite meal, or a short walk together' } },
+    sibling: { label: 'Ideas to do together',
+      period: { help: 'Give them first pick of the couch and cover a chore or two.', together: 'A movie or game night in' },
+      rise: { help: 'They may be up for more, so invite them along to your plans.', together: 'Do something active or new together' },
+      luteal: { help: 'A little extra patience and space goes a long way if they seem off.', together: 'Low-key time, like a show or a snack run' } },
+    friend: { label: 'Plans with them',
+      period: { help: 'Keep plans flexible and low-effort, and don\'t take a cancellation personally. A quick "need anything?" text goes a long way.', together: 'Low-key hangouts like a movie, takeout or a coffee run' },
+      rise: { help: 'They may be up for more social plans now.', together: 'Something fun, like a hike, a class, a concert or a day trip' },
+      luteal: { help: 'They may be more tired or sensitive. A thoughtful text or a snack drop-off can mean a lot.', together: 'A calm hangout, like a walk, a show or baking together' } },
+    roommate: { label: 'At home together',
+      period: { help: 'Keep shared spaces quiet, and if they seem worn out, offer to cover a shared chore.', together: 'A chill night in, a show or ordering takeout' },
+      rise: { help: 'A good week to plan shared chores, a deep clean or a roommate dinner.', together: 'Cook dinner together or plan a roommate outing' },
+      luteal: { help: 'Give them some extra space and patience. Keeping snacks stocked in the shared kitchen helps.', together: 'A quiet movie night or a short walk' } }
+  };
+  function tipsFor(st) {
+    var t = TIPS[kindOf(viewRel())], C = CONTENT[st];
+    if (!t) return { label: 'Ideas to do together', help: C.help, together: C.together };
+    return { label: t.label, help: t[GROUP[st]].help, together: t[GROUP[st]].together };
+  }
+  var FERTILE_X = 'Pregnancy is possible on about six days each cycle: the five days before ovulation and the day of ovulation. These dates are estimated from cycle length and can be off by several days, so they should never be used as birth control on their own.';
   var EXTRA_LINK = { eat: ['symptoms/cravings', 'Cravings & bloating'], snack: ['symptoms/cravings', 'Cravings & bloating'], move: ['symptoms/energysleep', 'Energy & sleep'], sleep: ['symptoms/energysleep', 'Energy & sleep'] };
   var REL = { Cramps: ['p1', 'p2', 'late'], 'Back pain': ['p1'], Fatigue: ['p1', 'late'], Headache: ['p1', 'late'], Bloating: ['late', 'ov'], Cravings: ['late'], 'Breast tenderness': ['late'], 'Mood changes': ['late'], Acne: ['late', 'p1'], Nausea: ['p1'] };
   var ENERGY_WORDS = ['', 'Very low', 'Low', 'Moderate', 'Good', 'High'];
-  function paused(a) { return a.profile.pregnancy === 'Pregnant'; }
+  function paused(a) { return a.profile.pregnancy === 'Pregnant' || a.profile.pregnancy === 'Menopause'; }
+  function pausedText(a, own) {
+    if (!own) return firstName(a) + '\'s predictions are paused right now.';
+    return a.profile.pregnancy === 'Menopause' ? 'You said you\'ve reached menopause, so period and phase predictions are turned off. Bleeding after menopause should always be checked by a doctor.' : 'You said you\'re pregnant, so period and phase predictions are turned off. Your doctor or midwife is the best guide right now.';
+  }
+  function roughNote(a) { var p = a.profile.pregnancy; return p === 'Perimenopause' ? 'Cycles often change during perimenopause, so these dates are rough.' : (p === 'Postpartum' || p === 'Breastfeeding') ? 'Cycles often take a while to settle after pregnancy, so these dates are rough.' : a.profile.unsure ? 'Your cycle is unpredictable, so these dates are rough.' : ''; }
   function feelFor(a, k, c) {
     var st = stage(c), base = CONTENT[st].feel, note = '';
     var counts = {}, ever = {}, logs = a.logs || {}, t = today();
@@ -218,7 +281,7 @@
   }
 
   // ---------- UI state ----------
-  var ui = { gOpen: {}, connRel: null, auth: 'home', signinId: null, err: '', ob: null, day: null, cal: null, fcOpen: -1, sheet: null, dialog: null, toast: '', copied: false };
+  var ui = { ret: null, gOpen: {}, connRel: null, auth: 'home', signinId: null, err: '', ob: null, day: null, cal: null, fcOpen: -1, sheet: null, dialog: null, toast: '', copied: false };
   function resetView() { ui.day = null; ui.cal = null; ui.fcOpen = -1; ui.sheet = null; ui.dialog = null; }
   function toast(t) { ui.toast = t; render(); clearTimeout(toast.t); toast.t = setTimeout(function () { ui.toast = ''; render(); }, 2600); }
 
@@ -245,6 +308,7 @@
     face: '<circle cx="12" cy="12" r="9"></circle><path d="M8.5 14.5s1.3 1.5 3.5 1.5 3.5-1.5 3.5-1.5M9 9.5h.01M15 9.5h.01"></path>',
     flame: '<path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-4-1-6 1-9z"></path>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>',
+    swap: '<path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"></path>',
     people: '<circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"></path><circle cx="17" cy="9" r="2.8"></circle><path d="M17 14.5c2.6 0 4.5 1.6 4.5 4.5"></path>'
   };
   function note(html, icon) { return '<div class="note" role="note">' + svg(icon || I.info, 18, '#A44849', 2) + '<p>' + html + '</p></div>'; }
@@ -257,9 +321,36 @@
     return '<nav class="nav" aria-label="Main">' + items.map(function (it) { var on = it[0] === active; return '<a href="#/' + it[0] + '"' + (on ? ' aria-current="page"' : '') + '>' + svg(it[2], 22, 'currentColor', on ? 2 : 1.8) + it[1] + '</a>'; }).join('') + '</nav>';
   }
   function seeRow(r) { return '<div class="row"><div class="row-text"><span class="row-label">' + esc(r.label) + '</span><span class="row-value">' + esc(r.value) + '</span></div><button class="see-more" data-act="topic" data-topic="' + esc(r.topic) + '" aria-label="See more about ' + esc(r.label) + '">See more' + svg(I.right, 16, '#A44849', 2) + '</button></div>'; }
-  function viewingPill() { var s = subject(), l = s && linkBetween(s.id, me().id), r = l ? relOf(l) : ''; return isOwn() ? '' : '<span class="viewing">' + svg(I.people, 16, '#5A1838', 2) + 'Viewing ' + esc(firstName(s)) + '\'s cycle</span>'; }
+  function viewOptions() { var m = me(); return (m.type === 'cycle' ? [m.id] : []).concat(approvedOwners(m.id)); }
+  function viewingPill() {
+    var s = subject(), opts = viewOptions(), own = isOwn();
+    if (!s || (own && opts.length < 2)) return '';
+    var lbl = own ? 'your cycle' : firstName(s) + '\'s cycle';
+    if (opts.length < 2) return '<span class="viewing">' + svg(I.people, 16, '#5A1838', 2) + 'Viewing ' + esc(lbl) + '</span>';
+    var nx = opts[(opts.indexOf(s.id) + 1) % opts.length], nl = nx === me().id ? 'your cycle' : firstName(db.accounts[nx]) + '\'s cycle';
+    return '<button type="button" class="viewing viewing-btn" data-act="viewNext" aria-label="Viewing ' + esc(lbl) + '. Switch to ' + esc(nl) + '">' + svg(I.people, 16, '#5A1838', 2) + 'Viewing ' + esc(lbl) + '<span class="vsw">' + svg(I.swap, 15, '#5A1838', 2) + 'Switch</span></button>';
+  }
+  // Guidance for close relationship accounts on how connecting works.
+  function connectGuide() {
+    return '<ol class="steps"><li><b>Ask for their invite code.</b> They make one in Profile, under Close relationships.</li><li><b>Enter it and choose how you know them.</b> Each connection has its own relationship.</li><li><b>Wait for them to approve.</b> You\'ll see a message here when they do.</li></ol>' +
+      '<p class="small muted">Once connected, you\'ll see their estimated calendar, forecast and tips on how to help. You won\'t see their check-ins, habits or calendar events. Spouses and partners also see the estimated fertile window.</p>';
+  }
+  // Status messages for requests this account has sent.
+  function requestNotices() {
+    var m = me(); if (!m) return '';
+    return linksAsSupporter(m.id).map(function (l) {
+      var o = db.accounts[l.owner], nm = esc(firstName(o));
+      if (l.status === 'approved' && !l.seen) return '<div class="banner ok" role="status"><p style="font-weight:700">' + nm + ' approved your request</p><p class="small muted">You can now see ' + nm + '\'s estimated cycle and tips on how to help.</p><button class="btn btn-primary btn-sm" style="align-self:flex-start" data-act="ackLink" data-id="' + l.owner + '">Got it</button></div>';
+      if (l.status === 'declined') return '<div class="banner" role="status"><p style="font-weight:700">' + nm + ' declined your request</p><p class="small muted">You won\'t see their cycle. If this was a mistake, ask them for a new invite code.</p><button class="btn btn-ghost btn-sm" style="align-self:flex-start" data-act="dismissLink" data-id="' + l.owner + '">Dismiss</button></div>';
+      return '';
+    }).join('');
+  }
   function noSubject(page) {
-    return '<main class="screen" style="justify-content:center;text-align:center;align-items:center;padding:32px">' + svg(I.people, 48, '#A44849', 1.6) + '<h1 class="h1-sm">No one connected yet</h1><p class="sub">Ask the person you want to support for their invite code, then enter it in Profile. They will need to approve it.</p><a class="btn btn-primary" href="#/profile">Enter an invite code</a></main>' + nav(page);
+    var pend = linksAsSupporter(me().id).filter(function (l) { return l.status === 'pending'; });
+    var h = requestNotices();
+    if (pend.length) h += '<section class="card"><p class="eyebrow">REQUEST SENT</p>' + pend.map(function (l) { return '<p style="font-size:16px;font-weight:700">Waiting for ' + esc(firstName(db.accounts[l.owner])) + ' to approve</p>'; }).join('') + '<p class="small muted">Your request was received. Nothing is shared until they approve it in their Profile. You\'ll see a message here when they do.</p></section>';
+    else h += '<section class="card"><h1 class="h1-sm">Connect with someone</h1>' + connectGuide() + '<a class="btn btn-primary" style="align-self:flex-start" href="#/profile">Enter an invite code</a></section>';
+    return '<main class="screen">' + h + '</main>' + nav(page);
   }
 
   // ---------- Auth & onboarding ----------
@@ -286,10 +377,11 @@
   var SYMPTOM_OPTS = ['Cramps', 'Bloating', 'Headache', 'Back pain', 'Breast tenderness', 'Cravings', 'Mood changes', 'Fatigue', 'Acne', 'Nausea'];
   var DIAG_OPTS = ['Endometriosis', 'Adenomyosis', 'PCOS', 'PMDD', 'Fibroids', 'Thyroid condition', 'Anemia'];
   var WHY_OPTS = ['Know when my period is coming', 'Understand my symptoms', 'Plan around my cycle', 'Manage a condition', 'Trying to get pregnant', 'Share info with my doctor'];
-  var REL_OPTS = ['Partner', 'Parent', 'Friend', 'Roommate', 'Sibling', 'Other'];
+  var REL_OPTS = ['Spouse', 'Partner', 'Parent', 'Sibling', 'Friend', 'Roommate', 'Other'];
+  var STAGE_OPTS = ['None of these', 'Pregnant', 'Postpartum', 'Breastfeeding', 'Perimenopause', 'Menopause', 'Prefer not to say'];
   function obSteps() { var o = ui.ob; if (o.role === 'support') return ['role', 'supportBasics', 'supportCode']; var s = ['role', 'basics', 'cycle', 'periods', 'health', 'goals', 'calendar', 'start']; return o.edit ? s.slice(1, 7) : s; }
   function obStart(edit) {
-    var a = { name: '', pw: '', age: null, cycleLen: '', unsure: false, periodLen: '', lastPeriod: '', flow: null, pain: null, symptoms: [], symptomOther: '', bc: null, pregnancy: null, meds: [], diagnoses: [], why: [], whyOther: '', cal: null, history: null, relationship: null, code: '' };
+    var a = { name: '', pw: '', age: null, cycleLen: '', unsure: false, periodLen: '', periodUnsure: false, lastPeriod: '', flow: null, pain: null, symptoms: [], symptomOther: '', bc: null, pregnancy: null, meds: [], diagnoses: [], why: [], whyOther: '', cal: null, history: null, relationship: null, code: '' };
     if (edit) { var m = me(); a = JSON.parse(JSON.stringify(m.profile)); a.name = m.name; a.cal = m.profile.cal ? 'Yes' : 'No'; a.symptomOther = ''; a.whyOther = a.whyOther || ''; }
     ui.ob = { role: edit ? 'cycle' : null, step: 0, a: a, edit: !!edit, err: '' };
   }
@@ -312,26 +404,30 @@
     } else if (st === 'basics' || st === 'supportBasics') {
       b = '<div class="qblock"><label class="q" for="ob-name">Your name</label><input id="ob-name" class="field" type="text" autocomplete="name" value="' + esc(a.name) + '" data-bind="name"></div>' +
         (o.edit ? '' : '<div class="qblock"><label class="q" for="ob-pw">Create a password</label><input id="ob-pw" class="field" type="password" autocomplete="new-password" value="' + esc(a.pw) + '" data-bind="pw"><p class="small muted">At least 4 characters. Demo only, so please don\'t reuse a real password.</p></div>') +
-        (st === 'basics' ? '<div class="qblock"><p class="q">How old are you?</p>' + qChips('age', ['Under 20', '20 to 29', '30 to 39', '40 or older', 'Prefer not to say']) + '<p class="small muted">Cycles are often less regular in the first few years and again in your 40s, so this helps set expectations.</p></div>' : '');
+        (st === 'basics' ? '<div class="qblock"><p class="q">How old are you?</p>' + qChips('age', ['Under 20', '20 to 29', '30 to 39', '40 or older', 'Prefer not to say']) + '<p class="small muted">Cycles are often less regular in the first few years and again in your 40s, so this helps set expectations.</p></div>' +
+          '<div class="qblock"><p class="q">Are you in any of these life stages right now?</p><p class="small muted">Postpartum means you recently gave birth. Perimenopause is the years of change before menopause. Menopause means 12 months in a row without a period.</p>' + qChips('pregnancy', STAGE_OPTS) +
+          (a.pregnancy === 'Pregnant' ? '<p class="warn" role="note">Period predictions will be paused. You can still check in and use the Library, and your doctor or midwife is the best guide right now.</p>'
+            : a.pregnancy === 'Menopause' ? '<p class="warn" role="note">Period predictions will be turned off, but you can still log symptoms and use the Library. Any bleeding after menopause should be checked by a doctor.</p>'
+            : (a.pregnancy === 'Postpartum' || a.pregnancy === 'Breastfeeding' || a.pregnancy === 'Perimenopause') ? '<p class="small muted">Cycles often change during this time, so predictions will be marked as rough.</p>' : '') + '</div>' : '');
     } else if (st === 'cycle') {
-      b = '<div class="qblock"><label class="q" for="ob-cl">How long is your average cycle?</label><p class="small muted">From the first day of one period to the first day of the next. Most are 21 to 35 days.</p>' +
+      var off = a.pregnancy === 'Pregnant' || a.pregnancy === 'Menopause';
+      b = (off ? '<p class="note" role="note">Predictions will be off for now, so these questions are optional. You can skip ahead.</p>' : '') + '<div class="qblock"><label class="q" for="ob-cl">How long is your average cycle?</label><p class="small muted">From the first day of one period to the first day of the next. Most are 21 to 35 days.</p>' +
         '<div class="addrow" style="align-items:center"><input id="ob-cl" class="field" type="number" inputmode="numeric" min="18" max="60" style="max-width:120px" value="' + esc(a.cycleLen) + '" data-bind="cycleLen"' + (a.unsure ? ' disabled' : '') + '><span class="sub">days</span></div>' +
         '<label class="check"><input type="checkbox" data-check="unsure"' + (a.unsure ? ' checked' : '') + '>Unpredictable or not sure</label></div>' +
-        '<div class="qblock"><label class="q" for="ob-pl">How many days do your periods usually last?</label><div class="addrow" style="align-items:center"><input id="ob-pl" class="field" type="number" inputmode="numeric" min="1" max="10" style="max-width:120px" value="' + esc(a.periodLen) + '" data-bind="periodLen"><span class="sub">days</span></div></div>' +
+        '<div class="qblock"><label class="q" for="ob-pl">How many days do your periods usually last?</label><div class="addrow" style="align-items:center"><input id="ob-pl" class="field" type="number" inputmode="numeric" min="1" max="10" style="max-width:120px" value="' + esc(a.periodLen) + '" data-bind="periodLen"' + (a.periodUnsure ? ' disabled' : '') + '><span class="sub">days</span></div>' +
+        '<label class="check"><input type="checkbox" data-check="periodUnsure"' + (a.periodUnsure ? ' checked' : '') + '>Unpredictable or not sure</label></div>' +
         '<div class="qblock"><label class="q" for="ob-lp">When did your last period start?</label><input id="ob-lp" class="field" type="date" max="' + today() + '" value="' + esc(a.lastPeriod) + '" data-bind="lastPeriod"></div>';
     } else if (st === 'periods') {
       b = '<div class="qblock"><p class="q">How heavy are your periods usually?</p>' + qChips('flow', ['Light', 'Medium', 'Heavy', 'It varies']) + '</div>' +
         '<div class="qblock"><p class="q">How painful are your periods usually?</p>' + qChips('pain', ['None', 'Mild', 'Moderate', 'Severe']) +
         (a.pain === 'Severe' ? '<p class="warn" role="note">Period pain that keeps you from normal activities isn\'t something you just have to live with. It\'s worth talking to a doctor.</p>' : '') + '</div>' +
-        '<div class="qblock"><p class="q">What are your most common cycle symptoms?</p><p class="small muted">Choose any, or add your own.</p>' + qChips('symptoms', SYMPTOM_OPTS.concat(a.symptoms.filter(function (s) { return SYMPTOM_OPTS.indexOf(s) < 0; })), true) +
-        '<div class="addrow"><label class="sr" for="add-symptoms">Add a symptom</label><input id="add-symptoms" class="field" type="text" placeholder="Add another symptom" data-enter="obAdd" data-k="symptoms"><button type="button" class="btn btn-outline btn-sm" style="border-radius:12px;min-height:44px" data-act="obAdd" data-k="symptoms">Add</button></div></div>';
+        '<div class="qblock"><p class="q">What are your most common cycle symptoms?</p><p class="small muted">Choose any, or add your own. Separate several with commas.</p>' + qChips('symptoms', SYMPTOM_OPTS.concat(a.symptoms.filter(function (s) { return SYMPTOM_OPTS.indexOf(s) < 0; })), true) +
+        '<div class="addrow"><label class="sr" for="add-symptoms">Add a symptom</label><input id="add-symptoms" class="field" type="text" placeholder="e.g. joint pain, dizziness" data-enter="obAdd" data-k="symptoms"><button type="button" class="btn btn-outline btn-sm" style="border-radius:12px;min-height:44px" data-act="obAdd" data-k="symptoms">Add</button></div></div>';
     } else if (st === 'health') {
       b = '<div class="qblock"><p class="q">Are you on birth control?</p>' + qChips('bc', ['Yes', 'No']) + (a.bc === 'Yes' ? '<p class="small muted">Hormonal birth control changes your cycle, so predictions will show expected bleeding days rather than ovulation.</p>' : '') + '</div>' +
-        '<div class="qblock"><p class="q">Are you currently pregnant, recently pregnant, or breastfeeding?</p>' + qChips('pregnancy', ['None of these', 'Pregnant', 'Postpartum', 'Breastfeeding', 'Prefer not to say']) +
-        (a.pregnancy === 'Pregnant' ? '<p class="warn" role="note">Period predictions will be paused. You can still use the Library, and your doctor or midwife is the best guide right now.</p>' : (a.pregnancy === 'Postpartum' || a.pregnancy === 'Breastfeeding') ? '<p class="small muted">Cycles often take a while to settle after pregnancy, so predictions will be marked as less certain.</p>' : '') + '</div>' +
-        '<div class="qblock"><p class="q">What medications do you typically take?</p><p class="small muted">Include supplements. Your daily habits survey will list these.</p>' + addList('meds', 'e.g. ibuprofen, iron supplement', 'Add a medication') + '</div>' +
+        '<div class="qblock"><p class="q">What medications do you typically take?</p><p class="small muted">Include supplements. Separate several with commas. Your daily habits survey will list these.</p>' + addList('meds', 'e.g. ibuprofen, iron supplement', 'Add a medication') + '</div>' +
         '<div class="qblock"><p class="q">Any relevant diagnoses?</p><p class="small muted">Only ones a doctor has diagnosed.</p>' + qChips('diagnoses', DIAG_OPTS.concat(a.diagnoses.filter(function (s) { return DIAG_OPTS.indexOf(s) < 0; })), true) +
-        '<div class="addrow"><label class="sr" for="add-diagnoses">Other diagnosis</label><input id="add-diagnoses" class="field" type="text" placeholder="Other" data-enter="obAdd" data-k="diagnoses"><button type="button" class="btn btn-outline btn-sm" style="border-radius:12px;min-height:44px" data-act="obAdd" data-k="diagnoses">Add</button></div></div>';
+        '<div class="addrow"><label class="sr" for="add-diagnoses">Other diagnosis</label><input id="add-diagnoses" class="field" type="text" placeholder="Other, separated by commas" data-enter="obAdd" data-k="diagnoses"><button type="button" class="btn btn-outline btn-sm" style="border-radius:12px;min-height:44px" data-act="obAdd" data-k="diagnoses">Add</button></div></div>';
     } else if (st === 'goals') {
       b = '<div class="qblock"><p class="q">Why are you interested in tracking your cycle?</p><p class="small muted">Choose any. This shapes which tips you see.</p>' + qChips('why', WHY_OPTS, true) +
         '<label class="small muted" for="ob-why">Anything else?</label><input id="ob-why" class="field" type="text" value="' + esc(a.whyOther) + '" data-bind="whyOther" placeholder="Optional"></div>';
@@ -343,7 +439,8 @@
         '<button type="button" class="role' + (a.history === 'fresh' ? ' on' : '') + '" data-act="obPick" data-k="history" ' + dv('fresh') + ' aria-pressed="' + (a.history === 'fresh') + '"><b>Start fresh</b><span class="small muted">No past check-ins. Predictions come from your answers and get better as you log.</span></button>' +
         '<button type="button" class="role' + (a.history === 'sample' ? ' on' : '') + '" data-act="obPick" data-k="history" ' + dv('sample') + ' aria-pressed="' + (a.history === 'sample') + '"><b>Load sample history</b><span class="small muted">For testing: adds about 8 weeks of made-up check-ins based on your answers, so the calendar and streak look lived in.</span></button></div>';
     } else if (st === 'supportCode') {
-      b = '<div class="qblock"><label class="q" for="ob-code">Do you have an invite code?</label><p class="small muted">The person you\'re supporting can create one in their Profile. After you enter it, they need to approve before you can see anything.</p><input id="ob-code" class="field" type="text" autocapitalize="characters" value="' + esc(a.code) + '" data-bind="code" placeholder="e.g. K7M2QP" style="text-transform:uppercase;letter-spacing:.1em"></div>' +
+      b = '<div class="card" style="gap:8px"><p class="eyebrow">HOW CONNECTING WORKS</p>' + connectGuide() + '</div>' +
+        '<div class="qblock"><label class="q" for="ob-code">Do you have an invite code?</label><input id="ob-code" class="field" type="text" autocapitalize="characters" value="' + esc(a.code) + '" data-bind="code" placeholder="e.g. K7M2QP" style="text-transform:uppercase;letter-spacing:.1em"></div>' +
         '<div class="qblock"><p class="q">How do you know this person?</p><p class="small muted">This is just for this connection. You can connect with other people later and choose a different relationship for each.</p>' + qChips('relationship', REL_OPTS) + '</div>' +
         '<p class="small muted">No code yet? You can skip this and add one later in Profile.</p>';
     }
@@ -363,9 +460,9 @@
       if (!a.name.trim()) return 'Please enter your name.';
       if (!o.edit && (a.pw || '').length < 4) return 'Your password needs at least 4 characters.';
     }
-    if (st === 'cycle') {
+    if (st === 'cycle' && !(a.pregnancy === 'Pregnant' || a.pregnancy === 'Menopause')) {
       if (!a.unsure && !(+a.cycleLen >= 18 && +a.cycleLen <= 60)) return 'Enter a cycle length between 18 and 60 days, or check "Unpredictable or not sure".';
-      if (!(+a.periodLen >= 1 && +a.periodLen <= 10)) return 'Enter how many days your period lasts (1 to 10).';
+      if (!a.periodUnsure && !(+a.periodLen >= 1 && +a.periodLen <= 10)) return 'Enter how many days your period lasts (1 to 10), or check "Unpredictable or not sure".';
       if (!a.lastPeriod || a.lastPeriod > today()) return 'Choose the date your last period started.';
     }
     if (st === 'calendar' && !a.cal) return 'Choose Yes or No.';
@@ -381,13 +478,13 @@
     var o = ui.ob, a = o.a;
     if (o.edit) {
       var m = me(); m.name = a.name.trim();
-      ['age', 'cycleLen', 'unsure', 'periodLen', 'lastPeriod', 'flow', 'pain', 'symptoms', 'bc', 'pregnancy', 'meds', 'diagnoses', 'why', 'whyOther'].forEach(function (k) { m.profile[k] = a[k]; });
+      ['age', 'cycleLen', 'unsure', 'periodLen', 'periodUnsure', 'lastPeriod', 'flow', 'pain', 'symptoms', 'bc', 'pregnancy', 'meds', 'diagnoses', 'why', 'whyOther'].forEach(function (k) { m.profile[k] = a[k]; });
       m.profile.cal = a.cal === 'Yes' || a.cal === true;
       ui.ob = null; anchorCache = {}; save(); location.hash = '#/profile'; toast('Your answers were saved'); return;
     }
     var id = uid(), acct = { id: id, type: o.role, name: a.name.trim(), pw: a.pw, created: today(), logs: {}, habits: {}, reminders: {} };
     if (o.role === 'cycle') {
-      acct.profile = { age: a.age, cycleLen: a.unsure ? '' : a.cycleLen, unsure: a.unsure, periodLen: a.periodLen, lastPeriod: a.lastPeriod, flow: a.flow, pain: a.pain, symptoms: a.symptoms, bc: a.bc, pregnancy: a.pregnancy, meds: a.meds, diagnoses: a.diagnoses, why: a.why, whyOther: a.whyOther, cal: a.cal === 'Yes' };
+      acct.profile = { age: a.age, cycleLen: a.unsure ? '' : a.cycleLen, unsure: a.unsure, periodLen: a.periodUnsure ? '' : a.periodLen, periodUnsure: a.periodUnsure, lastPeriod: a.lastPeriod, flow: a.flow, pain: a.pain, symptoms: a.symptoms, bc: a.bc, pregnancy: a.pregnancy, meds: a.meds, diagnoses: a.diagnoses, why: a.why, whyOther: a.whyOther, cal: a.cal === 'Yes' };
       acct.viewing = id;
       db.accounts[id] = acct;
       if (a.history === 'sample') genHistory(acct);
@@ -397,12 +494,16 @@
       if (a.code.trim()) requestLink(id, a.code.trim().toUpperCase(), a.relationship);
     }
     db.session = id; ui.ob = null; resetView(); save(); location.hash = '#/today'; render();
+    var sent = o.role === 'support' && linksAsSupporter(id)[0];
+    if (sent) toast('Request sent to ' + firstName(db.accounts[sent.owner]) + '. You\'ll see their cycle after they approve.');
   }
   function requestLink(supporterId, code, rel) {
     var ownerId = Object.keys(db.accounts).filter(function (k) { return db.accounts[k].inviteCode === code; })[0];
     if (!ownerId) return 'That code doesn\'t match anyone on this device.';
     if (ownerId === supporterId) return 'That\'s your own code.';
-    if (db.links.some(function (l) { return l.owner === ownerId && l.supporter === supporterId; })) return 'You already asked to connect with ' + db.accounts[ownerId].name + '.';
+    var old = linkBetween(ownerId, supporterId);
+    if (old && old.status === 'declined') { old.status = 'pending'; old.rel = rel || old.rel; old.seen = false; save(); return ''; }
+    if (old) return old.status === 'approved' ? 'You\'re already connected with ' + db.accounts[ownerId].name + '.' : 'You already asked to connect with ' + db.accounts[ownerId].name + '. They haven\'t answered yet.';
     db.links.push({ owner: ownerId, supporter: supporterId, rel: rel || 'Other', status: 'pending', at: today() });
     save(); return '';
   }
@@ -410,12 +511,15 @@
   // ---------- Today ----------
   function ring(a, c) {
     var L = c.L, P = c.P, ov = c.ov, pct = function (d) { return (d / L * 100).toFixed(2) + '%'; };
-    var grad = 'conic-gradient(var(--pri) 0 ' + pct(P) + ', var(--peach2) ' + pct(P) + ' ' + pct(ov - 3) + ', var(--peach) ' + pct(ov - 3) + ' ' + pct(ov + 1) + ', var(--terra) ' + pct(ov + 1) + ' 100%)';
+    // High contrast adds thin gaps between phases so the boundaries are easy to see.
+    var gap = me() && me().settings && me().settings.contrast ? 0.8 : 0, segs = [[0, P, 1], [P, ov - 3, 2], [ov - 3, ov + 1, 3], [ov + 1, L, 4]], parts = [];
+    segs.forEach(function (g) { var a0 = g[0] / L * 100, a1 = g[1] / L * 100; parts.push('var(--ph' + g[2] + ') ' + a0.toFixed(2) + '% ' + (a1 - gap).toFixed(2) + '%'); if (gap) parts.push('var(--bg) ' + (a1 - gap).toFixed(2) + '% ' + a1.toFixed(2) + '%'); });
+    var grad = 'conic-gradient(' + parts.join(', ') + ')';
     var ang = ((c.day - 0.5) / L * 360).toFixed(1);
     return '<div class="ringwrap" role="img" aria-label="Cycle day ' + c.day + ' of about ' + L + ', ' + c.phase + ' phase"><div class="ring" style="background:' + grad + '"></div>' +
       '<div class="ring-arm" style="transform:rotate(' + ang + 'deg)"><span class="ring-mark"></span></div>' +
       '<div class="ring-hole"><span class="small muted">Cycle day</span><b>' + c.day + '</b><span style="font-size:14px;font-weight:700;color:var(--pri)">' + esc(c.phase) + '</span></div></div>' +
-      '<div class="legend" aria-hidden="true"><span><i class="sw" style="background:var(--pri)"></i>Period</span><span><i class="sw" style="background:var(--peach2)"></i>Follicular</span><span><i class="sw" style="background:var(--peach)"></i>Ovulation</span><span><i class="sw" style="background:var(--terra)"></i>Luteal</span></div>';
+      '<div class="legend" aria-hidden="true"><span><i class="sw" style="background:var(--ph1)"></i>Period</span><span><i class="sw" style="background:var(--ph2)"></i>Follicular</span><span><i class="sw" style="background:var(--ph3)"></i>Ovulation</span><span><i class="sw" style="background:var(--ph4)"></i>Luteal</span></div>';
   }
   function countdownText(a, k, c, own) {
     var n = diff(k, today()), log = own && a.logs[k];
@@ -433,18 +537,19 @@
     var h = '<div class="daynav"><button class="icon-btn" data-act="dayPrev" aria-label="Previous day"' + (n <= -7 ? ' disabled' : '') + '>' + svg(I.left, 20, '#3B1F2B', 2) + '</button>' +
       '<div class="daynav-mid"><h1>' + relName(k) + '</h1><span class="small muted">' + fmt(k, true) + '</span></div>' +
       '<button class="icon-btn" data-act="dayNext" aria-label="Next day"' + (n >= 7 ? ' disabled' : '') + '>' + svg(I.right, 20, '#3B1F2B', 2) + '</button></div>' +
-      (n !== 0 ? '<button class="btn-text" style="align-self:center;min-height:32px" data-act="dayToday">Back to today</button>' : '') + viewingPill();
+      (n !== 0 ? '<button class="btn-text" style="align-self:center;min-height:32px" data-act="dayToday">Back to today</button>' : '') + viewingPill() + requestNotices();
     if (own) {
       var pend = linksAsOwner(m.id).filter(function (l) { return l.status === 'pending'; });
       pend.forEach(function (l) {
         var p = db.accounts[l.supporter];
-        h += '<div class="banner" role="status"><p style="font-weight:700">' + esc(p.name) + ' wants to connect</p><p class="small muted">They\'d see your estimated calendar and tips on how to help, but not your check-ins.</p><div style="display:flex;gap:8px"><button class="btn btn-primary btn-sm" data-act="linkApprove" data-id="' + l.supporter + '">Approve</button><button class="btn btn-ghost btn-sm" data-act="linkDecline" data-id="' + l.supporter + '">Decline</button></div></div>';
+        h += '<div class="banner" role="status"><p style="font-weight:700">' + esc(p.name) + ' wants to connect</p><p class="small muted">They\'d see your estimated calendar, forecast and tips on how to help, but not your check-ins, habits or calendar events.' + (kindOf(relOf(l)) === 'partner' ? ' They\'d also see your estimated fertile window.' : '') + '</p><div style="display:flex;gap:8px"><button class="btn btn-primary btn-sm" data-act="linkApprove" data-id="' + l.supporter + '">Approve</button><button class="btn btn-ghost btn-sm" data-act="linkDecline" data-id="' + l.supporter + '">Decline</button></div></div>';
       });
     }
     if (paused(s)) {
-      h += '<section class="card"><h2>Predictions are paused</h2><p class="sub">' + (own ? 'You said you\'re pregnant, so period and phase predictions are turned off. Your doctor or midwife is the best guide right now.' : esc(firstName(s)) + '\'s predictions are paused right now.') + '</p>' + (own ? '<a class="btn-text back" href="#/profile">Update in Profile</a>' : '') + '</section>';
+      h += '<section class="card"><h2>Predictions are paused</h2><p class="sub">' + (own ? esc(pausedText(s, true)) : esc(pausedText(s, false))) + '</p>' + (own ? '<a class="btn-text back" href="#/profile">Update in Profile</a>' : '') + '</section>';
     } else {
-      h += ring(s, c) + '<div class="countdown"><strong>' + esc(countdownText(s, k, c, own)) + '</strong><a href="#/library/phases/' + PHASE_LIB[c.phase] + '" style="font-size:14px;font-weight:600">Learn about the ' + PHASE_NAME[c.phase] + ' phase</a></div>';
+      var rn = own ? roughNote(s) : '';
+      h += ring(s, c) + '<div class="countdown"><strong>' + esc(countdownText(s, k, c, own)) + '</strong>' + (rn ? '<span class="small muted">' + esc(rn) + '</span>' : '') + '<a href="#/library/phases/' + PHASE_LIB[c.phase] + '" data-act="learn" style="font-size:14px;font-weight:600">Learn about the ' + PHASE_NAME[c.phase] + ' phase</a></div>';
     }
     if (own && n <= 0) {
       var log = s.logs[k], dayTxt = fmt(k), sk = streak(s), showStreak = log && n === 0;
@@ -459,7 +564,7 @@
     }
     if (!paused(s)) {
       var f = feelFor(s, k, c), nm = firstName(s);
-      var X = EXTRA[st];
+      var X = EXTRA[st], tp = tipsFor(st);
       var rows = own ? [
         [I.face, tense === 'past' ? 'You may have felt' : 'You might feel', f.text, f.note, 'feel'],
         [I.food, tense === 'past' ? 'Foods that may have helped' : tense === 'future' ? 'Plan to eat' : 'Eat', C.eat, '', 'eat'],
@@ -467,19 +572,20 @@
         [I.moon, tense === 'past' ? 'Sleep you likely needed' : 'Sleep', C.sleep, '', 'sleep']
       ] : [
         [I.face, nm + (tense === 'past' ? ' may have felt' : ' might feel'), C.feel, '', 'feel'],
-        [I.heart, 'How you can help', C.help, '', 'help'],
+        [I.heart, 'How you can help', tp.help, '', 'help'],
         [I.food, 'Snacks to have around', C.snack, '', 'snack'],
-        [I.run, 'Ideas to do together', C.together, '', 'together']
+        [I.run, tp.label, tp.together, '', 'together']
       ];
+      if (!own && canSeeFertile(s) && c.fertile && s.profile.bc !== 'Yes') rows.push([I.spark, 'Fertile window', 'Estimated fertile day. Not reliable as birth control.', '', 'fertile']);
       h += '<section class="glance"><div class="glance-head"><h2>' + (tense === 'past' ? 'That day at a glance' : tense === 'future' ? 'What to expect' : 'Today at a glance') + '</h2><span class="tag tag-sand">AI ESTIMATE</span></div>' +
         rows.map(function (r) {
           var key = r[4], open = !!ui.gOpen[key], lk = EXTRA_LINK[key] || ['phases/' + PHASE_LIB[c.phase], 'the ' + PHASE_NAME[c.phase] + ' phase'];
           return '<div class="g-row"><button type="button" class="g-btn" data-act="gToggle" data-k="' + key + '" aria-expanded="' + open + '" aria-controls="gx-' + key + '"><span class="g-icon">' + svg(r[0], 22, '#A44849') + '</span><span><span class="g-label">' + esc(r[1]) + '</span><span class="g-value">' + esc(r[2]) + '</span>' + (r[3] ? '<span class="g-note">' + esc(r[3]) + '</span>' : '') + '</span>' +
             '<span class="g-more">' + (open ? 'Less' : 'Why') + svg(I.down, 16, '#8E3B3D', 2.2) + '</span></button>' +
-            (open ? '<div class="g-extra" id="gx-' + key + '">' + esc(X[key]) + '<br><a href="#/library/' + lk[0] + '">Read more about ' + esc(lk[1]) + '</a>' + '</div>' : '') + '</div>';
+            (open ? '<div class="g-extra" id="gx-' + key + '">' + esc(key === 'fertile' ? FERTILE_X : own ? X[key] : themText(X[key])) + '<br><a href="#/library/' + (key === 'fertile' ? 'fertility/window' : lk[0]) + '" data-act="learn">Read more about ' + esc(key === 'fertile' ? 'the fertile window' : lk[1]) + '</a>' + '</div>' : '') + '</div>';
         }).join('') + '</section>';
     }
-    h += note(AI_NOTE);
+    h += note(own ? AI_NOTE : '<strong>AI can make mistakes.</strong> These are estimates from general cycle research and ' + esc(firstName(s)) + '\'s estimated cycle, not medical advice.');
     return '<main class="screen" data-scroll="today">' + h + '</main>' + nav('today');
   }
 
@@ -543,17 +649,34 @@
   // ---------- Habits sheet ----------
   function openHabits(k) {
     var h = me().habits[k];
-    ui.sheet = { kind: 'habits', day: k, food: h ? h.food : '', fremoved: h && h.fremoved ? h.fremoved.slice() : [], meds: h ? h.meds.slice() : [], medOther: h ? h.medOther || '' : '', otherOn: !!(h && h.medOther), sleep: h && h.sleep != null ? String(h.sleep) : '', ex: h ? h.ex : null, exMin: h && h.exHrs ? String(Math.round(h.exHrs * 60)) : '', types: h ? h.types.slice() : [], err: '' };
+    ui.sheet = { kind: 'habits', day: k, food: h ? h.food : '', fremoved: h && h.fremoved ? h.fremoved.slice() : [], fcats: h && h.fcats ? JSON.parse(JSON.stringify(h.fcats)) : {}, fedit: null, meds: h ? h.meds.slice() : [], medOther: h ? h.medOther || '' : '', otherOn: !!(h && h.medOther), sleep: h && h.sleep != null ? String(h.sleep) : '', ex: h ? h.ex : null, exMin: h && h.exHrs ? String(Math.round(h.exHrs * 60)) : '', types: h ? h.types.slice() : [], err: '' };
     render(); focusId('sh-close');
   }
   function hrs(v) { v = +v; var hh = Math.floor(v), mm = Math.round((v - hh) * 60); return (hh ? hh + ' hr' + (hh === 1 ? '' : 's') : '') + (mm ? (hh ? ' ' : '') + mm + ' min' : '') || '0 hrs'; }
+  // Foods AI found, with any food groups the user corrected by hand.
+  // Order: a fix made in this check-in, then a fix the user saved before for the same food, then AI's guess.
+  function foodItems(sh) {
+    var prefs = (me() && me().foodPrefs) || {};
+    return readFoodItems(sh.food).map(function (x) {
+      var c = sh.fcats[x.name], saved = prefs[x.name.toLowerCase()];
+      return c ? { name: x.name, cats: c.slice(), edited: true } : saved ? { name: x.name, cats: saved.slice(), remembered: true } : x;
+    });
+  }
   function foodBox() {
-    var sh = ui.sheet, f = readFoodItems(sh.food);
+    var sh = ui.sheet, f = foodItems(sh);
     if (!sh.food.trim()) return '';
     if (!f.length) return '<p class="small muted">AI couldn\'t pick out any foods yet. Your note is still saved as you wrote it.</p>';
-    var kept = f.filter(function (x) { return sh.fremoved.indexOf(x.name) < 0; }), cats = catsOf(kept);
-    return '<div class="aibox"><p class="small"><b>' + svg(I.spark, 14, '#A44849', 2) + ' AI found these foods:</b></p><div class="chips" style="gap:6px">' + f.map(function (x) { var off = sh.fremoved.indexOf(x.name) > -1, lbl = x.name + (x.cats.length ? ' · ' + x.cats.join(', ').toLowerCase() : ''); return '<button type="button" class="aichip' + (off ? ' off' : '') + '" data-act="foodChip" ' + dv(x.name) + ' aria-pressed="' + !off + '" aria-label="' + esc(lbl) + (off ? ', removed. Tap to add back' : '. Tap to remove') + '">' + esc(lbl) + (off ? '' : svg(I.close, 14, '#FFFFFF', 2.4)) + '</button>'; }).join('') + '</div>' +
-      '<p class="small"><b>Food groups:</b> ' + esc(cats.length ? cats.join(', ') : 'none recognized yet') + '</p><p class="small muted">Both the exact foods and the groups are saved. Tap a food to remove it if AI got it wrong. AI can make mistakes.</p></div>';
+    var kept = f.filter(function (x) { return sh.fremoved.indexOf(x.name) < 0; }), cats = catsOf(kept), ed = f.filter(function (x) { return x.name === sh.fedit; })[0];
+    var h = '<div class="aibox"><p class="small"><b>' + svg(I.spark, 14, '#A44849', 2) + ' AI found these foods:</b></p><div class="foodlist">' + f.map(function (x) {
+      var off = sh.fremoved.indexOf(x.name) > -1, open = sh.fedit === x.name;
+      return '<button type="button" class="foodrow' + (off ? ' off' : '') + (open ? ' open' : '') + '" data-act="foodChip" ' + dv(x.name) + ' aria-expanded="' + open + '"><span class="fname">' + esc(x.name) + '</span><span class="fcats">' + esc(off ? 'Removed' : x.cats.length ? x.cats.join(', ') : 'No group yet') + (x.edited && !off ? ' · edited by you' : x.remembered && !off ? ' · your saved fix' : '') + '</span><span class="fedit">' + svg(I.pencil, 14, '#A44849', 2) + 'Fix</span></button>';
+    }).join('') + '</div>';
+    if (ed) {
+      var off2 = sh.fremoved.indexOf(ed.name) > -1;
+      h += '<div class="foodedit"><p class="small"><b>Which food groups is "' + esc(ed.name) + '"?</b> Choose any.</p><div class="chips" style="gap:6px">' + FOOD_MAP.map(function (m) { return chip(ed.cats.indexOf(m[0]) > -1, 'foodCat', dv(m[0]), esc(m[0])); }).join('') + '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" data-act="foodDone">Done</button><button type="button" class="btn btn-ghost btn-sm" data-act="foodRemove">' + (off2 ? 'Add this food back' : 'Remove this food') + '</button></div></div>';
+    }
+    return h + '<p class="small"><b>Food groups:</b> ' + esc(cats.length ? cats.join(', ') : 'none yet') + '</p><p class="small muted">The exact foods and their groups are both saved. If AI sorted something wrong, tap it to fix the groups or remove it. Your fixes are remembered for next time. AI can make mistakes.</p></div>';
   }
   function renderHabits() {
     var sh = ui.sheet, meds = (me().profile.meds || []).concat(['None']);
@@ -566,7 +689,7 @@
       b += '<div class="qblock"><label class="q" for="hb-exm">How long did you exercise?</label><div class="unitrow"><input id="hb-exm" class="field" type="number" inputmode="numeric" min="0" max="1440" step="5" placeholder="e.g. 30" value="' + esc(sh.exMin) + '" data-input="hbExMin"><span class="sub">minutes</span></div></div>' +
         '<div class="qblock"><p class="q">What types?</p><div class="chips">' + ['Aerobic', 'Strength', 'Flexibility', 'Balance'].map(function (o) { return chip(sh.types.indexOf(o) > -1, 'hbType', dv(o), o); }).join('') + '</div></div>';
     }
-    return sheetFrame('Daily Habits Check-in', 'For ' + relShort(sh.day) + ', ' + fmt(sh.day, true), b, (sh.err ? '<p class="err" role="alert">' + esc(sh.err) + '</p>' : '') + '<button class="btn btn-primary btn-block" data-act="hbSave">Save habits</button><p class="small muted" style="text-align:center">Optional. Doesn\'t affect your streak.</p>');
+    return sheetFrame('Daily Habits Check-in', 'For ' + (diff(sh.day, today()) === -1 ? 'yesterday, ' : '') + fmt(sh.day, true), b, (sh.err ? '<p class="err" role="alert">' + esc(sh.err) + '</p>' : '') + '<button class="btn btn-primary btn-block" data-act="hbSave">Save habits</button><p class="small muted" style="text-align:center">Optional. Doesn\'t affect your streak.</p>');
   }
 
   // ---------- Calendar ----------
@@ -584,7 +707,7 @@
       var log = own ? s.logs[k] : null, cls = 'day', kind = '';
       if (log && log.period === 'Yes') { cls += ' period'; kind = ', period logged'; }
       else if (!pz && cy.phase === 'Period' && !(log && past)) { cls += ' pred'; kind = ', estimated period'; }
-      else if (!pz && cy.fertile && s.profile.bc !== 'Yes') { cls += ' fertile'; kind = ', estimated fertile window'; }
+      else if (!pz && cy.fertile && s.profile.bc !== 'Yes' && canSeeFertile(s)) { cls += ' fertile'; kind = ', estimated fertile window'; }
       if (isToday) cls += ' today';
       if (sel) cls += ' sel';
       if (log) cls += ' logged';
@@ -616,23 +739,24 @@
       var C = CONTENT[stage(sc)], f = feelFor(s, k2, sc);
       var pr = [{ label: 'Phase', value: sc.phase + ', day ' + sc.day, topic: 'phase' }, { label: own ? 'You might feel' : firstName(s) + ' might feel', value: own ? f.text : C.feel, topic: f.topic }];
       if (own) pr.push({ label: 'Energy', value: ENERGY_WORDS[C.e], topic: 'energy' }, { label: 'Sleep need', value: C.sleep, topic: 'sleep' });
-      else pr.push({ label: 'How you can help', value: C.help, topic: f.topic });
+      else pr.push({ label: 'How you can help', value: tipsFor(stage(sc)).help, topic: f.topic });
+      if (!own && canSeeFertile(s) && sc.fertile && s.profile.bc !== 'Yes') pr.push({ label: 'Fertile window', value: 'Estimated fertile day', topic: 'phase' });
       body += '<section class="card card-tight"><p class="eyebrow" style="padding-top:10px">' + (isPast ? 'ESTIMATE FOR THAT DAY' : 'PREDICTION') + '</p>' + pr.map(seeRow).join('') + '</section>';
     }
-    body += note('<strong>AI can make mistakes.</strong> Predictions and fertile days are estimates, not medical advice or birth control. Ask a doctor about health concerns.');
+    body += note('<strong>AI can make mistakes.</strong> ' + (canSeeFertile(s) ? 'Predictions and fertile days are estimates, not medical advice or birth control.' : 'Predictions are estimates, not medical advice.') + (own ? ' Ask a doctor about health concerns.' : ''));
     return '<div class="split"><div class="cal-top">' + (own ? '' : viewingPill()) + '<div class="cal-head"><h1>' + MONTHS[c.m] + ' ' + c.y + '</h1>' +
       (c.sel !== t || c.m !== parse(t).getMonth() ? '<button class="btn btn-outline btn-sm" style="min-height:36px" data-act="calToday">Today</button>' : '') +
       '<button class="icon-btn" data-act="calPrev" aria-label="Previous month">' + svg(I.left, 20, '#3B1F2B', 2) + '</button><button class="icon-btn" data-act="calNext" aria-label="Next month">' + svg(I.right, 20, '#3B1F2B', 2) + '</button></div>' +
       '<div class="grid7">' + ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(function (w) { return '<span class="wd" aria-hidden="true">' + w + '</span>'; }).join('') + cells + '</div>' +
-      '<div class="legend" style="justify-content:flex-start"><span><i class="sw" style="background:var(--pri)"></i>Period logged</span><span><i class="sw" style="background:var(--rose);border:1.5px dashed var(--pri)"></i>Estimated period</span>' + (s.profile.bc === 'Yes' ? '' : '<span><i class="sw" style="background:var(--peach2)"></i>Fertile window (est.)</span>') + (own ? '<span><i class="sw" style="width:6px;height:6px;background:var(--pri)"></i>Checked in</span>' : '') + '</div></div>' +
+      '<div class="legend" style="justify-content:flex-start">' + (own ? '<span><i class="sw" style="background:var(--ph1)"></i>Period logged</span>' : '') + '<span><i class="sw" style="background:var(--rose);border:1.5px dashed var(--ph1)"></i>Estimated period</span>' + (s.profile.bc === 'Yes' || !canSeeFertile(s) ? '' : '<span><i class="sw" style="background:var(--ph3)"></i>Fertile window (est.)</span>') + (own ? '<span><i class="sw" style="width:6px;height:6px;background:var(--pri)"></i>Checked in</span>' : '') + '</div></div>' +
       '<div class="scroll" data-scroll="calday">' + body + '</div></div>' + nav('calendar');
   }
   function renderTopic(t, backLabel) {
     return '<main class="screen" data-scroll="topic"><button class="btn-text back" data-act="topicClose">' + svg(I.left, 20, '#A44849', 2) + 'Back to ' + esc(backLabel) + '</button>' +
-      '<h1 class="h1-sm">' + esc(t.title) + '</h1><p class="topic-intro">' + esc(t.intro) + '</p>' +
-      '<section class="card"><h2>What can help</h2>' + t.points.map(function (p) { return '<div class="bullet"><p>' + esc(p) + '</p></div>'; }).join('') + '</section>' +
-      '<section class="doctor"><h2>When to see a doctor</h2><p>' + esc(t.doctor) + '</p></section>' + sourceLink(t.src) +
-      '<a href="#/library" style="font-size:15px;font-weight:600;min-height:40px;display:flex;align-items:center">Browse more in the Library</a><p class="small muted">General information, not medical advice. Your doctor knows your health best.</p></main>';
+      '<h1 class="h1-sm">' + esc(T(t.title)) + '</h1><p class="topic-intro">' + esc(T(t.intro)) + '</p>' +
+      '<section class="card"><h2>What can help</h2>' + t.points.map(function (p) { return '<div class="bullet"><p>' + esc(T(p)) + '</p></div>'; }).join('') + '</section>' +
+      '<section class="doctor"><h2>When to see a doctor</h2><p>' + esc(T(t.doctor)) + '</p></section>' + sourceLink(t.src) +
+      '<a href="#/library" data-act="learn" style="font-size:15px;font-weight:600;min-height:40px;display:flex;align-items:center">Browse more in the Library</a><p class="small muted">' + esc(T('General information, not medical advice. Your doctor knows your health best.')) + '</p></main>';
   }
   function sourceLink(s) { return '<a class="source" href="' + esc(s.url) + '" target="_blank" rel="noopener"><span class="source-text"><span class="source-name">' + esc(s.name) + '</span><span style="font-size:12px;color:var(--muted)">' + esc(s.domain) + ' · opens in a new tab</span></span>' + svg(I.ext, 18, '#A44849', 2) + '</a>'; }
 
@@ -643,16 +767,17 @@
     var cat = null, sub = null, idx = 0, h;
     LIBRARY.forEach(function (c, i) { if (c.id === catId) { cat = c; idx = i; } });
     if (cat) cat.subs.forEach(function (x) { if (x.id === subId) sub = x; });
+    var back = ui.ret ? '<button type="button" class="btn-text back" data-act="goBack">' + svg(I.left, 20, '#A44849', 2) + 'Back to ' + esc(ui.ret.label) + '</button>' : '';
     if (!cat) {
-      h = '<div class="pagehead"><h1 class="h1">Library</h1><p class="sub">Trusted info about cycles. Pick a topic to explore.</p></div><div class="libgrid">' + LIBRARY.map(function (c, i) { return '<a class="libcard" href="#/library/' + c.id + '"><span class="libband" style="background:' + BANDS[i] + '"></span><span class="libbody"><span class="libname">' + esc(c.name) + '</span><span class="libdesc">' + esc(c.desc) + '</span><span class="libcount">' + c.subs.length + ' topics</span></span></a>'; }).join('') + '</div>';
+      h = back + '<div class="pagehead"><h1 class="h1">Library</h1><p class="sub">' + (forSupporter() ? 'Trusted info about cycles, so you can understand what someone may be going through and how to help.' : 'Trusted info about cycles. Pick a topic to explore.') + '</p></div><div class="libgrid">' + LIBRARY.map(function (c, i) { return '<a class="libcard" href="#/library/' + c.id + '"><span class="libband" style="background:' + BANDS[i] + '"></span><span class="libbody"><span class="libname">' + esc(c.name) + '</span><span class="libdesc">' + esc(T(c.desc)) + '</span><span class="libcount">' + c.subs.length + ' topics</span></span></a>'; }).join('') + '</div>';
     } else if (!sub) {
       var bg = BANDS[idx], dark = DARK.indexOf(bg) > -1;
-      h = '<a class="btn-text back" href="#/library">' + svg(I.left, 20, '#A44849', 2) + 'Library</a><div class="cathead" style="background:' + bg + ';color:' + (dark ? '#FFFFFF' : '#3B1F2B') + '"><h1 style="font-size:26px;font-weight:700">' + esc(cat.name) + '</h1><p style="font-size:15px;line-height:1.45">' + esc(cat.desc) + '</p></div>' +
-        cat.subs.map(function (x) { return '<a class="subcard" href="#/library/' + cat.id + '/' + x.id + '"><span style="flex:1;display:flex;flex-direction:column;gap:3px"><span style="font-size:16px;font-weight:700">' + esc(x.title) + '</span><span style="font-size:14px;line-height:1.35;color:var(--muted)">' + esc(x.summary) + '</span></span>' + svg(I.right, 20, '#A44849', 2) + '</a>'; }).join('');
+      h = (back || '<a class="btn-text back" href="#/library">' + svg(I.left, 20, '#A44849', 2) + 'Library</a>') + '<div class="cathead" style="background:' + bg + ';color:' + (dark ? '#FFFFFF' : '#3B1F2B') + '"><h1 style="font-size:26px;font-weight:700">' + esc(cat.name) + '</h1><p style="font-size:15px;line-height:1.45">' + esc(T(cat.desc)) + '</p></div>' +
+        cat.subs.map(function (x) { return '<a class="subcard" href="#/library/' + cat.id + '/' + x.id + '"><span style="flex:1;display:flex;flex-direction:column;gap:3px"><span style="font-size:16px;font-weight:700">' + esc(T(x.title)) + '</span><span style="font-size:14px;line-height:1.35;color:var(--muted)">' + esc(T(x.summary)) + '</span></span>' + svg(I.right, 20, '#A44849', 2) + '</a>'; }).join('');
     } else {
-      h = '<nav class="crumbs" aria-label="Breadcrumb"><a href="#/library">Library</a><span aria-hidden="true" class="muted">/</span><a href="#/library/' + cat.id + '">' + esc(cat.name) + '</a></nav><h1 class="h1-sm">' + esc(sub.title) + '</h1><p class="topic-intro" style="line-height:1.6">' + esc(sub.overview) + '</p>' +
-        '<section class="card"><h2>Key points</h2>' + sub.points.map(function (p) { return '<div class="bullet"><p>' + esc(p) + '</p></div>'; }).join('') + '</section><h2 style="font-size:16px;font-weight:700;margin-top:4px">Learn more from trusted sources</h2>' + sub.sources.map(sourceLink).join('') +
-        note('<strong>General information, not medical advice.</strong> Summaries may contain mistakes. Ask a doctor about your own health.');
+      h = back + '<nav class="crumbs" aria-label="Breadcrumb"><a href="#/library">Library</a><span aria-hidden="true" class="muted">/</span><a href="#/library/' + cat.id + '">' + esc(cat.name) + '</a></nav><h1 class="h1-sm">' + esc(T(sub.title)) + '</h1><p class="topic-intro" style="line-height:1.6">' + esc(T(sub.overview)) + '</p>' +
+        '<section class="card"><h2>Key points</h2>' + sub.points.map(function (p) { return '<div class="bullet"><p>' + esc(T(p)) + '</p></div>'; }).join('') + '</section><h2 style="font-size:16px;font-weight:700;margin-top:4px">Learn more from trusted sources</h2>' + sub.sources.map(sourceLink).join('') +
+        note('<strong>General information, not medical advice.</strong> Summaries may contain mistakes. ' + esc(T('Ask a doctor about your own health.')));
     }
     return '<main class="screen" data-scroll="lib">' + h + '</main>' + nav('library');
   }
@@ -662,19 +787,19 @@
     var s = subject();
     if (!s) return noSubject('forecast');
     var own = isOwn(), t = today(), ev = own ? events(s) : {}, nm = firstName(s);
-    if (paused(s)) return '<main class="screen"><div class="pagehead"><h1 class="h1">7-day forecast</h1></div>' + viewingPill() + '<section class="card"><h2>Forecast paused</h2><p class="sub">Predictions are turned off during pregnancy.</p></section></main>' + nav('forecast');
+    if (paused(s)) return '<main class="screen"><div class="pagehead"><h1 class="h1">7-day forecast</h1></div>' + viewingPill() + '<section class="card"><h2>Forecast paused</h2><p class="sub">' + esc(pausedText(s, isOwn())) + '</p></section></main>' + nav('forecast');
     var rows = '';
     for (var i = 0; i < 7; i++) {
       var k = add(t, i), c = cyc(s, k), C = CONTENT[stage(c)], open = ui.fcOpen === i, per = c.phase === 'Period', f = feelFor(s, k, c);
       var detail = open ? '<div class="fc-detail">' + (ev[k] ? '<div class="fc-event"><strong>' + esc(ev[k].time + ' ' + ev[k].title + '.') + '</strong> ' + esc(eventTip(s, k)) + '</div>' : '') +
         (own ? '<div class="kv"><span class="kv-k">SLEEP</span><span class="kv-v">' + esc(C.sleep) + '</span></div><div class="kv"><span class="kv-k">MOVE</span><span class="kv-v">' + esc(C.move) + '</span></div><div class="kv"><span class="kv-k">EAT</span><span class="kv-v">' + esc(C.eat) + '</span></div>'
-          : '<div class="kv"><span class="kv-k">HELP</span><span class="kv-v">' + esc(C.help) + '</span></div><div class="kv"><span class="kv-k">SNACKS</span><span class="kv-v">' + esc(C.snack) + '</span></div><div class="kv"><span class="kv-k">TOGETHER</span><span class="kv-v">' + esc(C.together) + '</span></div>') +
+          : '<div class="kv"><span class="kv-k">HELP</span><span class="kv-v">' + esc(tipsFor(stage(c)).help) + '</span></div><div class="kv"><span class="kv-k">SNACKS</span><span class="kv-v">' + esc(C.snack) + '</span></div><div class="kv"><span class="kv-k">TOGETHER</span><span class="kv-v">' + esc(tipsFor(stage(c)).together) + '</span></div>') +
         '<p class="why"><strong>Why:</strong> ' + esc(C.why + (own && f.note ? ' ' + f.note : '')) + '</p></div>' : '';
-      rows += '<div class="fc' + (per ? ' period' : '') + (open ? ' open' : '') + '"><button class="fc-btn" data-act="fcToggle" data-i="' + i + '" aria-expanded="' + open + '"><span class="fc-top"><span class="fc-day">' + (i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : DL[parse(k).getDay()]) + ' <span>· ' + MON[parse(k).getMonth()] + ' ' + parse(k).getDate() + '</span></span><span class="tag ' + (per ? 'tag-pri' : 'tag-sand') + '">' + (per ? 'Period' : c.phase === 'Ovulation window' ? 'Ovulation' : c.phase) + '</span><span class="chev">' + svg(I.down, 20, '#75535F', 2) + '</span></span>' +
+      rows += '<div class="fc' + (per ? ' period' : '') + (open ? ' open' : '') + '"><button class="fc-btn" data-act="fcToggle" data-i="' + i + '" aria-expanded="' + open + '"><span class="fc-top"><span class="fc-day">' + (i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : DL[parse(k).getDay()]) + ' <span>· ' + MON[parse(k).getMonth()] + ' ' + parse(k).getDate() + '</span></span><span class="tag ' + (per ? 'tag-pri' : 'tag-sand') + '">' + (per ? 'Period' : c.fertile && !own && canSeeFertile(s) && s.profile.bc !== 'Yes' ? 'Fertile (est.)' : c.phase === 'Ovulation window' ? 'Ovulation' : c.phase) + '</span><span class="chev">' + svg(I.down, 20, '#75535F', 2) + '</span></span>' +
         '<span class="fc-head">' + esc(per && c.day === 1 ? 'Period likely starts · ' + C.feel.toLowerCase() : (own ? '' : nm + ': ') + C.feel) + '</span><span class="energy"><span class="energy-label">Energy</span><span class="energy-track"><span class="energy-fill" style="width:' + C.e * 20 + '%;background:' + (C.e <= 1 ? 'var(--pri)' : 'var(--terra)') + '"></span></span><span class="energy-word">' + ENERGY_WORDS[C.e] + '</span></span></button>' + detail + '</div>';
     }
-    return '<main class="screen" data-scroll="fc" style="gap:12px"><div class="pagehead" style="gap:6px;padding-bottom:6px"><h1 class="h1">' + (own ? 'Your 7-day forecast' : nm + '\'s 7-day forecast') + '</h1><p class="sub">Built from cycle research and ' + (own ? 'your own logs' : 'their estimated cycle') + '. Tap a day for details.</p></div>' + viewingPill() +
-      rows + note('<strong>AI can make mistakes.</strong> This forecast is an estimate. It is not medical advice, so check with a doctor about health concerns.') + '</main>' + nav('forecast');
+    return '<main class="screen" data-scroll="fc" style="gap:12px"><div class="pagehead" style="gap:6px;padding-bottom:6px"><h1 class="h1">' + (own ? 'Your 7-day forecast' : nm + '\'s 7-day forecast') + '</h1><p class="sub">Built from cycle research and ' + (own ? 'your own logs' : nm + '\'s estimated cycle') + '. Tap a day for details.</p></div>' + viewingPill() + requestNotices() +
+      rows + note('<strong>AI can make mistakes.</strong> This forecast is an estimate, not medical advice.' + (own ? ' Check with a doctor about health concerns.' : '')) + '</main>' + nav('forecast');
   }
 
   // ---------- Profile ----------
@@ -687,18 +812,31 @@
       h += '<section class="card"><h2>Whose cycle are you viewing?</h2><p class="small muted">This changes Today, Calendar and Forecast.</p><div class="chips">' + opts.map(function (id) { return chip(cur && cur.id === id, 'viewAs', 'data-id="' + id + '"', id === m.id ? 'Me' : esc(db.accounts[id].name)); }).join('') + '</div></section>';
     }
     if (cycleAcct) {
-      var ans = [['Average cycle', p.unsure ? 'Unpredictable or not sure' : p.cycleLen + ' days'], ['Period length', p.periodLen + ' days'], ['Last period started', p.lastPeriod ? fmt(p.lastPeriod, true) : 'Not set'], ['Age', p.age || 'Not answered'], ['Usual flow', p.flow || 'Not answered'], ['Usual pain', p.pain || 'Not answered'], ['Common symptoms', (p.symptoms || []).join(', ') || 'None'], ['Birth control', p.bc || 'Not answered'], ['Pregnancy', p.pregnancy || 'Not answered'], ['Medications', (p.meds || []).join(', ') || 'None'], ['Diagnoses', (p.diagnoses || []).join(', ') || 'None'], ['Why tracking', (p.why || []).concat(p.whyOther ? [p.whyOther] : []).join(', ') || 'Not answered'], ['Calendar', p.cal ? 'Connected (demo)' : 'Not connected']];
+      var ans = [['Average cycle', p.unsure ? 'Unpredictable or not sure' : p.cycleLen ? p.cycleLen + ' days' : 'Not answered'], ['Period length', p.periodUnsure ? 'Unpredictable or not sure' : p.periodLen ? p.periodLen + ' days' : 'Not answered'], ['Last period started', p.lastPeriod ? fmt(p.lastPeriod, true) : 'Not set'], ['Age', p.age || 'Not answered'], ['Usual flow', p.flow || 'Not answered'], ['Usual pain', p.pain || 'Not answered'], ['Common symptoms', (p.symptoms || []).join(', ') || 'None'], ['Birth control', p.bc || 'Not answered'], ['Life stage', p.pregnancy || 'Not answered'], ['Medications', (p.meds || []).join(', ') || 'None'], ['Diagnoses', (p.diagnoses || []).join(', ') || 'None'], ['Why tracking', (p.why || []).concat(p.whyOther ? [p.whyOther] : []).join(', ') || 'Not answered'], ['Calendar', p.cal ? 'Connected (demo)' : 'Not connected']];
       h += '<section class="card card-tight"><div style="display:flex;align-items:center;justify-content:space-between;padding-top:10px"><h2>Your answers</h2><button class="btn btn-outline btn-sm" data-act="editAnswers">' + svg(I.pencil, 15, '#A44849', 2) + 'Edit</button></div>' +
         ans.map(function (r) { return '<div class="row"><div class="row-text"><span class="row-label">' + r[0] + '</span><span class="row-value">' + esc(r[1]) + '</span></div></div>'; }).join('') + '</section>';
-      var mine = linksAsOwner(m.id);
-      h += '<section class="card"><h2>Close relationships</h2><p class="small muted">People you approve see your estimated calendar, forecast and tips on how to help. They never see your check-ins, habits or calendar events.</p>' +
+      var mine = linksAsOwner(m.id).filter(function (l) { return l.status !== 'declined'; });
+      h += '<section class="card"><h2>Close relationships</h2><p class="small muted">People you approve see your estimated calendar, forecast and tips on how to help, tailored to how they know you. Only spouses and partners see your estimated fertile window. No one sees your check-ins, habits or calendar events.</p>' +
         (m.inviteCode ? '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="code" aria-label="Invite code ' + m.inviteCode.split('').join(' ') + '">' + m.inviteCode + '</span><button class="btn btn-outline btn-sm" data-act="copyCode">' + (ui.copied ? 'Copied' : 'Copy') + '</button><button class="btn-text" style="font-size:14px" data-act="newCode">New code</button></div><p class="small muted">Share this code. You\'ll still approve each person who uses it.</p>' : '<button class="btn btn-primary btn-sm" style="align-self:flex-start" data-act="newCode">Create an invite code</button>') +
         mine.map(function (l) { var s = db.accounts[l.supporter]; return '<div class="person"><span class="person-name"><b>' + esc(s.name) + '</b><span class="small muted">' + esc(relOf(l) || 'Close relationship') + ' · ' + (l.status === 'pending' ? 'Waiting for your approval' : 'Connected') + '</span></span>' + (l.status === 'pending' ? '<button class="btn btn-primary btn-sm" data-act="linkApprove" data-id="' + l.supporter + '">Approve</button><button class="btn btn-ghost btn-sm" data-act="linkDecline" data-id="' + l.supporter + '">Decline</button>' : '<button class="btn btn-ghost btn-sm" data-act="linkRemove" data-id="' + l.supporter + '">Remove</button>') + '</div>'; }).join('') + '</section>';
     }
     var sup = linksAsSupporter(m.id);
-    h += '<section class="card"><h2>People you support</h2>' + (sup.length ? sup.map(function (l) { var o = db.accounts[l.owner]; return '<div class="person"><span class="person-name"><b>' + esc(o.name) + '</b><span class="small muted">You\'re their ' + esc((relOf(l) || 'close relationship').toLowerCase()) + ' · ' + (l.status === 'pending' ? 'waiting for ' + esc(firstName(o)) + ' to approve' : 'connected') + '</span></span><button class="btn btn-ghost btn-sm" data-act="linkLeave" data-id="' + l.owner + '">' + (l.status === 'pending' ? 'Cancel' : 'Leave') + '</button></div>'; }).join('') : '<p class="small muted">' + (cycleAcct ? 'You can also support friends or family who track their cycle.' : 'You\'re not connected to anyone yet.') + '</p>') +
+    h += '<section class="card"><h2>People you support</h2>' + (sup.length ? sup.map(function (l) {
+        var o = db.accounts[l.owner], nm = esc(firstName(o)), st = l.status === 'pending' ? '<span class="status wait">Request sent · waiting for ' + nm + ' to approve</span>' : l.status === 'declined' ? '<span class="status no">' + nm + ' declined this request</span>' : '<span class="status yes">Connected</span>';
+        return '<div class="person"><span class="person-name"><b>' + esc(o.name) + '</b><span class="small muted">You\'re their ' + esc((relOf(l) || 'close relationship').toLowerCase()) + '</span>' + st + '</span><button class="btn btn-ghost btn-sm" data-act="' + (l.status === 'declined' ? 'dismissLink' : 'linkLeave') + '" data-id="' + l.owner + '">' + (l.status === 'pending' ? 'Cancel request' : l.status === 'declined' ? 'Dismiss' : 'Leave') + '</button></div>';
+      }).join('') : '<p class="small muted">' + (cycleAcct ? 'You can also support friends or family who track their cycle.' : 'You\'re not connected to anyone yet.') + '</p>') +
+      (cycleAcct ? '' : '<details class="guide"' + (sup.length ? '' : ' open') + '><summary>How connecting works</summary>' + connectGuide() + '</details>') +
       '<p class="q" style="font-size:15px;margin-top:6px">Connect with someone new</p><p class="small muted">How do you know them?</p><div class="chips">' + REL_OPTS.map(function (o) { return chip(ui.connRel === o, 'connRel', dv(o), esc(o)); }).join('') + '</div>' +
-      '<form class="addrow" data-form="code"><label class="sr" for="pf-code">Invite code</label><input id="pf-code" class="field" type="text" placeholder="Enter an invite code" autocapitalize="characters" style="text-transform:uppercase"><button class="btn btn-outline btn-sm" type="submit" style="border-radius:12px;min-height:44px">Connect</button></form>' + (ui.err ? '<p class="err" role="alert">' + esc(ui.err) + '</p>' : '') + '</section>';
+      '<form class="addrow" data-form="code"><label class="sr" for="pf-code">Invite code</label><input id="pf-code" class="field" type="text" placeholder="Enter an invite code" autocapitalize="characters" style="text-transform:uppercase" value="' + esc(ui.connCode || '') + '" data-input="connCode"><button class="btn btn-outline btn-sm" type="submit" style="border-radius:12px;min-height:44px">Connect</button></form>' + (ui.err ? '<p class="err" role="alert">' + esc(ui.err) + '</p>' : '') + '</section>';
+    var fp = m.foodPrefs ? Object.keys(m.foodPrefs) : [];
+    if (cycleAcct && fp.length) h += '<section class="card"><h2>Your food group fixes</h2><p class="small muted">When you correct how AI sorted a food, it remembers. These are used automatically in your Daily Habits Check-in.</p>' +
+      fp.map(function (n) { return '<div class="person"><span class="person-name"><b>' + esc(n.charAt(0).toUpperCase() + n.slice(1)) + '</b><span class="small muted">' + esc(m.foodPrefs[n].join(', ') || 'No group') + '</span></span><button class="btn btn-ghost btn-sm" data-act="forgetFood" ' + dv(n) + ' aria-label="Forget the fix for ' + esc(n) + '">Forget</button></div>'; }).join('') + '</section>';
+    var hc = !!(m.settings && m.settings.contrast);
+    h += '<section class="card"><h2>Cycle colors</h2><p class="small muted">Higher contrast makes the four phases easier to tell apart on the cycle ring and calendar.</p><div class="tiles cols-2">' +
+      [['standard', 'Standard', ['#A44849', '#F7D9BE', '#EFBE93', '#C9806A']], ['high', 'High contrast', ['#5A1838', '#F6D8BC', '#E39A2D', '#B04A6E']]].map(function (o) {
+        var on = (o[0] === 'high') === hc;
+        return '<button type="button" class="tile scheme' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-act="setContrast" ' + dv(o[0]) + '><span class="sw4">' + o[2].map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('') + '</span>' + o[1] + '</button>';
+      }).join('') + '</div></section>';
     h += note('In this prototype, your data stays in this browser and is never sold. This app does not replace a doctor, so always check with one about your health.', I.lock);
     h += '<button class="btn btn-outline" data-act="askSignOut">Sign out</button><button class="btn-text" style="align-self:center;color:var(--muted);font-size:13px" data-act="askReset">For testers: delete all demo accounts</button>';
     return '<main class="screen" data-scroll="profile">' + h + '</main>' + nav('profile');
@@ -732,6 +870,7 @@
     if (m && ui.sheet) html += ui.sheet.kind === 'checkin' ? renderCheckin() : ui.sheet.kind === 'habits' ? renderHabits() : renderCelebrate();
     if (ui.dialog) html += renderDialog();
     if (ui.toast) html += '<div class="toast" role="status">' + esc(ui.toast) + '</div>';
+    app.classList.toggle('hc', !!(m && m.settings && m.settings.contrast));
     app.innerHTML = html;
     if (key === lastKey) Array.prototype.forEach.call(app.querySelectorAll('[data-scroll]'), function (el) { var k = el.getAttribute('data-scroll'); if (scrolls[k] != null) el.scrollTop = scrolls[k]; });
     lastKey = key;
@@ -749,7 +888,13 @@
     obPick: function (el) { var k = el.getAttribute('data-k'), v = el.getAttribute('data-v'); ui.ob.a[k] = ui.ob.a[k] === v ? null : v; render(); },
     obToggle: function (el) { var k = el.getAttribute('data-k'), v = el.getAttribute('data-v'), l = ui.ob.a[k], i = l.indexOf(v); if (i > -1) l.splice(i, 1); else l.push(v); render(); },
     obRemove: function (el) { ui.ob.a[el.getAttribute('data-k')].splice(+el.getAttribute('data-i'), 1); render(); },
-    obAdd: function (el) { var k = el.getAttribute('data-k'), inp = document.getElementById('add-' + k), v = inp ? inp.value.trim() : ''; if (!v) return; if (ui.ob.a[k].indexOf(v) < 0) ui.ob.a[k].push(v); render(); focusId('add-' + k); },
+    obAdd: function (el) {
+      var k = el.getAttribute('data-k'), inp = document.getElementById('add-' + k), list = ui.ob.a[k];
+      (inp ? inp.value : '').split(',').map(function (x) { x = x.trim(); return x.charAt(0).toUpperCase() + x.slice(1); }).forEach(function (v) {
+        if (v && !list.some(function (y) { return y.toLowerCase() === v.toLowerCase(); })) list.push(v);
+      });
+      render(); focusId('add-' + k);
+    },
     obBack: function () { ui.ob.step--; ui.ob.err = ''; render(); },
     obNext: function () { var st = obSteps()[ui.ob.step], e = obValidate(st); ui.ob.err = e; if (e) return render(); if (ui.ob.step === obSteps().length - 1) return obFinish(); ui.ob.step++; render(); var b = app.querySelector('.sheet-body'); if (b) b.scrollTop = 0; },
     pickAcct: function (el) { ui.auth = 'signin'; ui.signinId = el.getAttribute('data-id'); ui.err = ''; render(); focusId('si-pw'); },
@@ -769,7 +914,16 @@
     celDone: function () { ui.sheet = null; render(); },
     celHabits: function () { openHabits(add(today(), -1)); },
     openHabits: function (el) { openHabits(el.getAttribute('data-day')); },
-    foodChip: function (el) { var v = el.getAttribute('data-v'), r = ui.sheet.fremoved, i = r.indexOf(v); if (i > -1) r.splice(i, 1); else r.push(v); render(); },
+    foodChip: function (el) { var v = el.getAttribute('data-v'); ui.sheet.fedit = ui.sheet.fedit === v ? null : v; render(); },
+    foodCat: function (el) {
+      var sh = ui.sheet, g = el.getAttribute('data-v'), it = foodItems(sh).filter(function (x) { return x.name === sh.fedit; })[0]; if (!it) return;
+      var c = it.cats.slice(), i = c.indexOf(g); if (i > -1) c.splice(i, 1); else c.push(g);
+      sh.fcats[sh.fedit] = FOOD_MAP.map(function (m) { return m[0]; }).filter(function (x) { return c.indexOf(x) > -1; });
+      sh.fremoved = sh.fremoved.filter(function (x) { return x !== sh.fedit; }); render();
+    },
+    foodRemove: function () { var sh = ui.sheet, r = sh.fremoved, i = r.indexOf(sh.fedit); if (i > -1) r.splice(i, 1); else { r.push(sh.fedit); sh.fedit = null; } render(); },
+    forgetFood: function (el) { delete me().foodPrefs[el.getAttribute('data-v')]; save(); toast('Fix forgotten. AI will sort it again.'); },
+    foodDone: function () { ui.sheet.fedit = null; render(); },
     hbMed: function (el) { var v = el.getAttribute('data-v'), sh = ui.sheet, i = sh.meds.indexOf(v); if (i > -1) sh.meds.splice(i, 1); else if (v === 'None') { sh.meds = ['None']; sh.otherOn = false; sh.medOther = ''; } else { sh.meds = sh.meds.filter(function (x) { return x !== 'None'; }); sh.meds.push(v); } render(); },
     hbOther: function () { var sh = ui.sheet; sh.otherOn = !sh.otherOn; if (sh.otherOn) sh.meds = sh.meds.filter(function (x) { return x !== 'None'; }); else sh.medOther = ''; render(); if (sh.otherOn) focusId('hb-other'); },
     hbEx: function (el) { var v = el.getAttribute('data-v'); ui.sheet.ex = ui.sheet.ex === v ? null : v; render(); },
@@ -778,8 +932,10 @@
       var sh = ui.sheet, a = me(), sl = String(sh.sleep).trim(), em = String(sh.exMin).trim();
       if (sl !== '' && !(+sl >= 0 && +sl <= 24)) { sh.err = 'Enter hours of sleep between 0 and 24.'; return render(); }
       if (sh.ex === 'Yes' && em !== '' && !(+em >= 0 && +em <= 1440)) { sh.err = 'Enter exercise minutes between 0 and 1440.'; return render(); }
-      var items = readFoodItems(sh.food).filter(function (x) { return sh.fremoved.indexOf(x.name) < 0; });
-      a.habits[sh.day] = { food: sh.food.trim(), items: items, foods: catsOf(items), fremoved: sh.fremoved.slice(), meds: sh.meds.slice(), medOther: sh.otherOn ? sh.medOther.trim() : '', sleep: sl === '' ? null : +sl, ex: sh.ex, exHrs: sh.ex === 'Yes' && em !== '' ? +em / 60 : 0, types: sh.ex === 'Yes' ? sh.types.slice() : [] };
+      var items = foodItems(sh).filter(function (x) { return sh.fremoved.indexOf(x.name) < 0; }).map(function (x) { return { name: x.name, cats: x.cats }; });
+      a.foodPrefs = a.foodPrefs || {};
+      Object.keys(sh.fcats).forEach(function (n) { if (items.some(function (x) { return x.name === n; })) a.foodPrefs[n.toLowerCase()] = sh.fcats[n].slice(); });
+      a.habits[sh.day] = { food: sh.food.trim(), items: items, foods: catsOf(items), fremoved: sh.fremoved.slice(), fcats: sh.fcats, meds: sh.meds.slice(), medOther: sh.otherOn ? sh.medOther.trim() : '', sleep: sl === '' ? null : +sl, ex: sh.ex, exHrs: sh.ex === 'Yes' && em !== '' ? +em / 60 : 0, types: sh.ex === 'Yes' ? sh.types.slice() : [] };
       save(); ui.sheet = null; toast('Daily habits saved');
     },
     calSel: function (el) { ui.cal.sel = el.getAttribute('data-day'); render(); },
@@ -795,7 +951,13 @@
     newCode: function () { me().inviteCode = makeCode(); ui.copied = false; save(); render(); },
     copyCode: function () { var c = me().inviteCode; try { navigator.clipboard.writeText(c).then(function () { ui.copied = true; render(); }, function () { toast('Copy not allowed here. The code is ' + c); }); } catch (e) { toast('The code is ' + c); } },
     linkApprove: function (el) { setLink(me().id, el.getAttribute('data-id'), 'approved'); toast('Connected'); },
-    linkDecline: function (el) { dropLink(me().id, el.getAttribute('data-id')); toast('Request declined'); },
+    linkDecline: function (el) { setLink(me().id, el.getAttribute('data-id'), 'declined'); toast('Request declined'); },
+    ackLink: function (el) { db.links.forEach(function (l) { if (l.owner === el.getAttribute('data-id') && l.supporter === me().id) l.seen = true; }); me().viewing = el.getAttribute('data-id'); save(); render(); },
+    dismissLink: function (el) { dropLink(el.getAttribute('data-id'), me().id); render(); },
+    viewNext: function () { var o = viewOptions(), s = subject(), nx = o[(o.indexOf(s.id) + 1) % o.length]; me().viewing = nx; save(); ui.day = null; ui.cal = null; ui.gOpen = {}; render(); toast('Now viewing ' + (nx === me().id ? 'your cycle' : firstName(db.accounts[nx]) + '\'s cycle')); },
+    learn: function () { var r = route(); if (r.page !== 'library') ui.ret = { hash: location.hash || '#/today', label: { today: 'Today', calendar: 'Calendar', forecast: 'Forecast', profile: 'Profile' }[r.page] || 'Today' }; },
+    goBack: function () { var r = ui.ret; ui.ret = null; location.hash = r ? r.hash : '#/today'; },
+    setContrast: function (el) { var m = me(); m.settings = m.settings || {}; m.settings.contrast = el.getAttribute('data-v') === 'high'; save(); render(); },
     linkRemove: function (el) { dropLink(me().id, el.getAttribute('data-id')); toast('Removed'); },
     linkLeave: function (el) { dropLink(el.getAttribute('data-id'), me().id); toast('Disconnected'); },
     askSignOut: function () { ui.dialog = 'signout'; render(); focusId('dlg-cancel'); },
@@ -810,6 +972,7 @@
   function dropLink(owner, sup) { db.links = db.links.filter(function (l) { return !(l.owner === owner && l.supporter === sup); }); save(); }
 
   app.addEventListener('click', function (e) {
+    if (e.target.closest('.nav a')) ui.ret = null;
     var el = e.target.closest('[data-act]');
     if (!el || !app.contains(el) || el.disabled) return;
     var fn = A[el.getAttribute('data-act')];
@@ -827,7 +990,7 @@
       if (!v) { ui.err = 'Enter a code first.'; return render(); }
       if (!ui.connRel) { ui.err = 'Choose how you know this person.'; return render(); }
       ui.err = requestLink(me().id, v, ui.connRel); render();
-      if (!ui.err) { ui.connRel = null; toast('Request sent. They need to approve it.'); }
+      if (!ui.err) { ui.connRel = null; ui.connCode = ''; toast('Request sent. They need to approve it.'); }
     } else if (f === 'ob') A.obNext();
   });
   app.addEventListener('input', function (e) {
@@ -836,13 +999,14 @@
     if (k === 'ciText' && ui.sheet) { ui.sheet.text = t.value; var box = document.getElementById('ai-box'); if (box) box.innerHTML = aiBox(); }
     if (k === 'hbFood' && ui.sheet) { ui.sheet.food = t.value; var fb = document.getElementById('food-box'); if (fb) fb.innerHTML = foodBox(); }
     if (k === 'hbOtherText' && ui.sheet) ui.sheet.medOther = t.value;
+    if (k === 'connCode') ui.connCode = t.value;
     if (k === 'hbSleep' && ui.sheet) { ui.sheet.sleep = t.value; ui.sheet.err = ''; }
     if (k === 'hbExMin' && ui.sheet) { ui.sheet.exMin = t.value; ui.sheet.err = ''; }
     if (rg && ui.sheet) { ui.sheet[rg] = +t.value; var out = document.getElementById(t.id + '-val'); if (out) out.textContent = hrs(t.value); }
   });
   app.addEventListener('change', function (e) {
     var c = e.target.getAttribute('data-check');
-    if (c && ui.ob) { ui.ob.a[c] = e.target.checked; if (c === 'unsure' && e.target.checked) ui.ob.a.cycleLen = ''; render(); }
+    if (c && ui.ob) { ui.ob.a[c] = e.target.checked; if (c === 'unsure' && e.target.checked) ui.ob.a.cycleLen = ''; if (c === 'periodUnsure' && e.target.checked) ui.ob.a.periodLen = ''; render(); }
   });
   app.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;
